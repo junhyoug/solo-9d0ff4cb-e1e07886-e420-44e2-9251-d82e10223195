@@ -1,0 +1,27 @@
+# 权限演示专用 Compose 覆盖：以非 root(uid 1000) 运行服务。
+#
+# 默认 docker-compose.yml 以镜像默认 root 运行，root 绕过 chmod 权限位，
+# 在容器里 chmod 000 不会让服务读失败。本覆盖把服务切换为 uid 1000，
+# 此时 chmod 000 会对 gunicorn 进程产生真实的 EACCES。
+#
+# 必须配合独立项目名使用（-p vibperm），这样卷名前缀变为 vibperm_，
+# 会创建全新的空卷并由镜像中属主 1000 的 /data 初始化，绝不触碰默认
+# 项目既有 vibration-data 卷（兼容已有数据卷的默认 root 运行方式）：
+#
+#   docker compose -p vibperm \
+#     -f docker-compose.yml -f docker-compose.perm-demo.yml up --build -d
+#
+# 然后禁用其他班次（容器内文件属主即 1000，chmod 有效）：
+#   docker compose -p vibperm exec -T vibration-review \
+#     chmod 000 /data/versions/v000001/day.csv /data/versions/v000001/evening.csv
+#
+# 再跑网页同款 HTTP 走查：
+#   python3 scripts/demo_permission.py --client-only --base-url http://localhost:8000
+#
+# 恢复权限 / 清理：
+#   docker compose -p vibperm exec -T vibration-review \
+#     chmod 644 /data/versions/v000001/day.csv /data/versions/v000001/evening.csv
+#   docker compose -p vibperm -f docker-compose.yml -f docker-compose.perm-demo.yml down -v
+services:
+  vibration-review:
+    user: "1000:1000"

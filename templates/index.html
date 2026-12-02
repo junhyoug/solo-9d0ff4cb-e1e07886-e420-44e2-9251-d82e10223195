@@ -15,9 +15,11 @@
     .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
     .card h2 { font-size: 15px; margin: 0 0 12px; }
     label { font-size: 13px; color: var(--muted); display: block; margin: 8px 0 4px; }
-    input[type=text], input[type=number] { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px; }
+    input[type=text], input[type=number], select { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px; background: #fff; color: #1f2328; }
     .row { display: flex; gap: 8px; align-items: end; }
     .row > div { flex: 1; }
+    .row > select { flex: 1; }
+    .row > button { flex: 0 0 auto; }
     button { padding: 7px 14px; border: 1px solid var(--line); border-radius: 6px; background: #f6f8fa; cursor: pointer; font-size: 14px; }
     button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     button.danger { background: #fff; border-color: var(--err); color: var(--err); }
@@ -43,7 +45,7 @@
 </head>
 <body>
   <h1>风机振动记录复核</h1>
-  <div class="sub">按班次分段的本地 CSV · 快照式版本：每次查询的段范围与读数来自同一版本 · 数据版本 <b id="data-version">-</b></div>
+  <div class="sub">按班次分段的本地 CSV · 更正按所选班次限定读写范围（其他班次沿用已发布文件）· 快照式版本：每次查询的段范围与读数来自同一版本 · 数据版本 <b id="data-version">-</b></div>
 
   <div class="grid">
     <div class="card">
@@ -74,14 +76,22 @@
     </div>
 
     <div class="card">
-      <h2>② 按记录号更正读数</h2>
-      <label>记录号</label>
+      <h2>② 先选班次，再按记录号更正读数</h2>
+      <label for="c-shift">第 1 步 · 选择班次（查原值与提交更正都只读写该班次的 CSV，其他班次即使暂时无读权限也不影响）</label>
       <div class="row">
-        <input type="text" id="c-id" placeholder="例如 R0003" value="R0003" />
+        <select id="c-shift" aria-label="选择班次"></select>
+        <button id="btn-shift-reload" type="button" title="重新读取 /api/segments 刷新班次列表">刷新班次</button>
+      </div>
+      <p class="muted mono" id="c-shift-file" style="margin:6px 0 0; word-break: break-all;"></p>
+
+      <label for="c-id" style="margin-top:12px">第 2 步 · 输入该班次内的记录号，查看原值</label>
+      <div class="row">
+        <input type="text" id="c-id" placeholder="例如白班 R0003 / 夜班 R0009" value="R0003" />
         <button id="btn-lookup">读取当前值</button>
       </div>
       <div id="correct-preview" class="preview">
         <div>当前版本 v<span id="p-version"></span> · 记录 <b id="p-id"></b>（<span id="p-shift"></span>）当前读数 <b id="p-old"></b> mm/s</div>
+        <div class="muted mono" id="p-file" style="margin-top:4px; word-break: break-all;"></div>
         <label style="margin-top:8px">更正后读数</label>
         <input type="number" id="c-value" step="0.1" />
         <label style="margin-top:8px"><input type="checkbox" id="c-fail" /> 模拟更正失败（不发布新版本，旧读数/旧范围保留）</label>
@@ -89,7 +99,7 @@
           <button class="primary" id="btn-submit">确认提交更正</button>
           <button id="btn-cancel">取消（先去试查）</button>
         </div>
-        <p class="muted" style="margin-bottom:0">提示：读取当前值后可先暂停，去左侧试查，再回来提交或勾选模拟失败。</p>
+        <p class="muted" style="margin-bottom:0">提示：两步都只访问上方选中班次的 CSV。读取当前值后可先暂停，去左侧试查（区间剪枝只打开相交段），再回来提交或勾选模拟失败。</p>
       </div>
       <div id="correct-msg" class="msg"></div>
     </div>

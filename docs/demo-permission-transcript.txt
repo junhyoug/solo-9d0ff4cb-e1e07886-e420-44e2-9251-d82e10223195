@@ -1,0 +1,94 @@
+演示数据根: /tmp/vib-shift-demo-l1sexkiu
+启动方式（与 docker/entrypoint.sh 同款）: gunicorn 'app:create_app()' --bind 127.0.0.1:8011
+[PASS] gunicorn 服务就绪
+       http://127.0.0.1:8011
+[PASS] 已 chmod 000 其他班次 CSV（真实 EACCES）
+         denied: /tmp/vib-shift-demo-l1sexkiu/versions/v000001/day.csv
+  denied: /tmp/vib-shift-demo-l1sexkiu/versions/v000001/evening.csv
+
+========================================================================
+步骤 0：读取 /api/segments（只看 manifest，不打开 CSV）
+========================================================================
+[PASS] GET /api/segments = 200
+       HTTP 200
+  当前版本 v1
+  - 白班  day.csv        range=[2.4,6.2] path=/tmp/vib-shift-demo-l1sexkiu/versions/v000001/day.csv
+  - 晚班  evening.csv    range=[3.6,7.1] path=/tmp/vib-shift-demo-l1sexkiu/versions/v000001/evening.csv
+  - 夜班  night.csv      range=[5.9,9.1] path=/tmp/vib-shift-demo-l1sexkiu/versions/v000001/night.csv
+
+========================================================================
+步骤 1（网页第 1 步）：选择班次「夜班」，按记录号 R0012 查看原值 —— 只读选中班次 CSV
+========================================================================
+[PASS] 带 shift 查 R0012 返回 9.1
+       HTTP 200 body={"record": {"note": "引风机D 夜间巡检", "path": "/tmp/vib-shift-demo-l1sexkiu/versions/v000001/night.csv", "record_id": "R0012", "segment": "夜班", "shift": "夜班", "vibration": 9.1}, "version": 1}
+  记录: R0012 shift=夜班 segment=夜班 vibration=9.1
+  实际只读文件: /tmp/vib-shift-demo-l1sexkiu/versions/v000001/night.csv
+[PASS] 在不可读的「白班」中查询 → 仅报白班路径（未扫描其他班次）
+       必读班次段「白班」的 CSV 无法打开：/tmp/vib-shift-demo-l1sexkiu/versions/v000001/day.csv；PermissionError: [Errno 13] Permission denied: '/tmp/vib-shift-demo-l1sexkiu/versions/v000001/day.csv'
+
+========================================================================
+步骤 2（网页第 2 步）：提交更正 R0012 9.1→9.3，body 带 shift=夜班；其他班次保持不可读
+========================================================================
+[PASS] 更正成功并发布新版本，且只写 night.csv、其余段复用
+       HTTP 200 body={"new_value": 9.3, "old_value": 9.1, "record_id": "R0012", "reused_files": [{"filename": "day.csv", "name": "白班", "reuse": "hardlink", "source_path": "/tmp/vib-shift-demo-l1sexkiu/versions/v000001/day.csv"}, {"filename": "evening.csv", "name": "晚班", "reuse": "hardlink", "source_path": "/tmp/vib-shift-demo-l1sexkiu/versions/v000001/evening.csv"}], "scope": "shift", "segment": "夜班", "shift": "夜班", "version": 2, "written_files": ["night.csv"]}
+  新版本 v2：R0012 9.1 → 9.3（班次 夜班）
+  新写正文文件: ['night.csv']
+  沿用已有文件: 白班 -> hardlink (/tmp/vib-shift-demo-l1sexkiu/versions/v000001/day.csv)
+  沿用已有文件: 晚班 -> hardlink (/tmp/vib-shift-demo-l1sexkiu/versions/v000001/evening.csv)
+
+========================================================================
+步骤 3：区间查询 (3.0, 5.0) 与不可读的白班段相交 —— 应报出班次与实际文件路径
+========================================================================
+[PASS] 必读段打不开 → 400 且含班次「白班」与 day.csv 实际路径
+       HTTP 400
+       error=必读班次段「白班」的 CSV 无法打开：/tmp/vib-shift-demo-l1sexkiu/versions/v000002/day.csv；PermissionError: [Errno 13] Permission denied: '/tmp/vib-shift-demo-l1sexkiu/versions/v000002/day.csv'
+       path=/tmp/vib-shift-demo-l1sexkiu/versions/v000002/day.csv real_path=/tmp/vib-shift-demo-l1sexkiu/versions/v000002/day.csv
+
+========================================================================
+步骤 4：夜班专属区间 (7.5, 10.0) 按段范围剪枝 —— 不打开白/晚班，更正期间查询照常
+========================================================================
+[PASS] 夜班区间查询命中 R0011/R0012 且新值 9.3
+       HTTP 200 version=2 ids=['R0011', 'R0012'] opened=['/tmp/vib-shift-demo-l1sexkiu/versions/v000002/night.csv']
+  剪枝段: ['白班', '晚班']
+  实际打开: ['/tmp/vib-shift-demo-l1sexkiu/versions/v000002/night.csv']
+
+========================================================================
+步骤 5：恢复其他班次读权限（chmod 644）
+========================================================================
+[PASS] 已恢复其他班次 CSV 读权限 (0644)
+
+========================================================================
+步骤 6：权限恢复后，直接从已发布版本查白班段
+========================================================================
+[PASS] 恢复后查询成功且读数来自已发布 v2
+       HTTP 200 version=2 ids=['R0002', 'R0003', 'R0005', 'R0006']
+  实际打开文件:
+    - /tmp/vib-shift-demo-l1sexkiu/versions/v000002/day.csv
+    - /tmp/vib-shift-demo-l1sexkiu/versions/v000002/evening.csv
+[PASS] 已恢复其他班次 CSV 读权限 (0644)
+
+========================================================================
+附：核对新版本目录的读写范围落盘形态
+========================================================================
+  versions/: ['v000001', 'v000002']
+  v000002/day.csv: regular inode=11335577 size=203
+  v000002/evening.csv: regular inode=11335578 size=203
+  v000002/manifest.json: regular inode=11335584 size=1012
+  v000002/night.csv: regular inode=11335583 size=203
+[PASS] v2/day.csv 与 v1/day.csv 同一 inode（硬链接沿用，未重写正文）
+       v2 inode=11335577 v1 inode=11335577
+
+========================================================================
+步骤 7：重启服务（同一数据根），验证成功更正持久化
+========================================================================
+[PASS] 重启后 gunicorn 服务就绪
+[PASS] 重启后 R0012 仍为更正值 9.3
+       HTTP 200 body={"record": {"note": "引风机D 夜间巡检", "path": "/tmp/vib-shift-demo-l1sexkiu/versions/v000002/night.csv", "record_id": "R0012", "segment": "夜班", "shift": "夜班", "vibration": 9.3}, "version": 2}
+[PASS] 重启后 CURRENT 版本为 v2
+       version=2
+
+数据根已保留: /tmp/vib-shift-demo-l1sexkiu
+
+########################################################################
+汇总：15 项检查通过，0 项失败
+全部演示检查通过：其他班次不可读不阻断选中班次更正；必读段打不开有班次+路径；权限恢复与重启后均可查到。

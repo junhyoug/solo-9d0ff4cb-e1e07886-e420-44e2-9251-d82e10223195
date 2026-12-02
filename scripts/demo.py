@@ -15,9 +15,11 @@ import argparse
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 RECORD_ID = "R0003"  # 白班，初始读数 4.7
+SHIFT = "白班"        # 先选班次；查值与更正都只访问该班次 CSV
 NEW_VALUE = 5.8      # 跨入 [5.5, 6.0]；演示失败时不生效
 QUERY = (5.5, 6.0)
 
@@ -52,25 +54,42 @@ def show_query(title: str, base_url: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="风机振动复核演示")
     parser.add_argument("--base-url", default="http://localhost:8000")
+    parser.add_argument("--shift", default=SHIFT, help=f"选中的班次（默认 {SHIFT}），只读写该班次 CSV")
+    parser.add_argument("--record", default=RECORD_ID, help="该班次内的记录号")
+    parser.add_argument("--value", type=float, default=NEW_VALUE, help="更正后的读数")
     parser.add_argument("--auto", action="store_true", help="自动模式，不暂停")
     parser.add_argument("--fail", action="store_true", help="模拟更正失败")
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
+    record_id = args.record
+    new_value = args.value
+    shift = args.shift
 
     status, seg = call("GET", f"{base}/api/segments")
     if status != 200:
         print(f"无法连接服务 {base}（HTTP {status}），请先启动应用。", file=sys.stderr)
         return 1
     print(f"服务当前版本: v{seg['version']}，段: " + ", ".join(s["name"] for s in seg["segments"]))
+    if not any(s["name"] == shift for s in seg["segments"]):
+        print(f"警告：当前版本没有班次「{shift}」，可选：" + ", ".join(s["name"] for s in seg["segments"]))
 
     show_query("第 1 步：更正前试查", base)
 
-    status, data = call("GET", f"{base}/api/records/{RECORD_ID}")
-    print(f"\n第 2 步：读取 {RECORD_ID} 当前值 → {data['record']['vibration']}（版本 v{data['version']}）")
+    status, data = call(
+        "GET",
+        f"{base}/api/records/{record_id}?shift={urllib.parse.quote(shift)}",
+    )
+    if status == 200:
+        print(f"\n第 2 步：在班次「{shift}」读取 {record_id} 当前值 → "
+              f"{data['record']['vibration']}（版本 v{data['version']}，只读 {data['record'].get('path', '')}）")
+    else:
+        print(f"\n第 2 步：读取 {record_id} 失败（HTTP {status}）：{data.get('error')}")
+        return 1
 
-    print(f"\n第 3 步：计划更正 {RECORD_ID} → {NEW_VALUE}，模拟失败={args.fail}")
+    print(f"\n第 3 步：计划在班次「{shift}」更正 {record_id} → {new_value}，模拟失败={args.fail}")
     if not args.auto:
-        answer = input("提交前暂停：现在可打开网页自行试查。回车提交更正，输入 n 取消: ").strip().lower()
+        answer = input("提交前暂停：现在可打开网页，先选班次「" + shift +
+                       "」再读取记录并自行试查。回车提交更正，输入 n 取消: ").strip().lower()
         if answer == "n":
             print("已取消，未做任何更改。")
             return 0
@@ -78,11 +97,20 @@ def main() -> int:
     status, data = call(
         "POST",
         f"{base}/api/correct",
-        {"record_id": RECORD_ID, "new_value": NEW_VALUE, "simulate_failure": args.fail},
+        {
+            "record_id": record_id,
+            "new_value": new_value,
+            "shift": shift,
+            "simulate_failure": args.fail,
+        },
     )
     if status == 200:
         print(f"第 4 步：更正成功，已发布 v{data['version']}："
-              f"{data['record_id']} {data['old_value']} → {data['new_value']}")
+              f"{data['record_id']} {data['old_value']} → {data['new_value']}"
+              f"（班次 {data.get('shift') or data.get('segment')}）")
+        print("        新写正文仅：" + ", ".join(data.get("written_files", [])) +
+              "；其他班次沿用已有文件：" +
+              ", ".join(f"{f['name']}({f['reuse']})" for f in data.get("reused_files", [])))
     else:
         print(f"第 4 步：更正失败（HTTP {status}）：{data['error']}")
         print("        旧版本未发布替换，旧读数与旧段范围保持不变。")
